@@ -250,10 +250,10 @@ def parse_orders(raw_text):
     for i, line in enumerate(lines):
         if _is_k_start(line):
             blocks.append(["K", [line]])
-        elif (re.fullmatch(r'VH[0-9]{4,}(?:-[0-9]+)?', line, re.IGNORECASE)
+        elif (re.fullmatch(r'[A-Za-z]{2,}[0-9]{4,}(?:-[0-9]+)?', line)
               and i + 1 < len(lines)
               and re.match(r'(?:用車日期|預約日期)[ \t\u3000]*[：:]', lines[i + 1])):
-            # A bare VH code is a header only when it introduces a booking date.
+            # A bare code such as HV2257 is a header only before a booking date.
             blocks.append(["K", ["訂單號碼：" + line]])
         else:
             id_match = _find_loose_order_id(line)

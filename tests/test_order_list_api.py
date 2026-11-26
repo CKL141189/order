@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import patch
 from psycopg2.errors import QueryCanceled
@@ -19,6 +20,24 @@ class OrderListApiTests(unittest.TestCase):
         load_all.assert_not_called()
         self.assertIn('id="orderGrid"', response.get_data(as_text=True))
         self.assertIn('id="searchInput"', response.get_data(as_text=True))
+
+    def test_bare_hv_number_survives_import_and_list_rendering(self):
+        raw = ("HV2257\n用車日期 ： 11/29\n用車時間 ： 上午 09:30\n航班編號：TR892\n\n"
+               "HV2257\n用車日期 ： 12/05\n用車時間 ： 晚上 22:10抵達\n航班編號：TR893")
+        parsed = self.client.post("/api/parse", json={"text": raw}).get_json()
+        self.assertEqual(parsed["failed"], [])
+        with patch.object(order_app, "get_db") as get_db:
+            response = self.client.post("/api/add_orders", json={"orders": parsed["orders"]})
+        self.assertEqual(response.status_code, 200)
+        cursor = get_db.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
+        stored = [json.loads(call.args[1][0]) for call in cursor.execute.call_args_list]
+        self.assertEqual([(o.get("訂單號碼"), o["預約日期"], o["航班編號"]) for o in stored],
+                         [("HV2257", "11/29", "TR892"), ("HV2257", "12/5", "TR893")])
+        page = {"orders": [dict(o, _id=str(i)) for i, o in enumerate(stored, 1)],
+                "drivers": {}, "total": 2, "page": 1, "pages": 1, "page_size": 100, "counts": {}}
+        with patch.object(order_app, "get_order_page", return_value=page):
+            html = self.client.get("/api/orders?tab=all").get_json()["html"]
+        self.assertEqual(html.count('class="order-no-text">HV2257</span>'), 2)
 
     def test_page_api_returns_bounded_cards_and_counts(self):
         page = {"orders": [{"_id": "1", "訂單號碼": "TEST-1", "預約日期": "10/21"}],
