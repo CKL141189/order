@@ -98,6 +98,28 @@ class OrderParserTests(unittest.TestCase):
             self.assertEqual(order["預約時間"], "下午 19：00")
             self.assertEqual(order["備註"], "BR071 起飛時間 23:25")
 
+    def test_vh_round_trip_keeps_both_orders_and_clean_fields(self):
+        body = (
+            "接送車型 ：五人座\n乘客姓名 ：測試乘客\n"
+            "行李件數 ：1大件／1小件\n聯絡電話 ：0900000000\n"
+            "接送地址：新北市測試路155號\n備註：第一航廈"
+        )
+        first = "VH2257\n用車日期：11/29\n用車時間：上午 09:30\n服務項目：送機\n航班編號：TR892\n" + body
+        second = "VH2257\n用車日期：12/05\n用車時間：晚上 22:10抵達\n服務項目：接機 T1\n航班編號：TR893\n" + body
+        orders, failed = order_app.parse_orders(first + "\n\n" + second)
+        self.assertEqual(failed, [])
+        self.assertEqual([(o["訂單號碼"], o["預約日期"], o["預約時間"], o["航班編號"]) for o in orders], [
+            ("VH2257", "11/29", "上午 09:30", "TR892"),
+            ("VH2257", "12/5", "晚上 22:10抵達", "TR893"),
+        ])
+        for order in orders:
+            self.assertEqual(order["_field_order"][0], "訂單號碼")
+            self.assertEqual(order["接送車型"], "五人座")
+            self.assertEqual(order["乘客姓名"], "測試乘客")
+            self.assertEqual(order["行李件數"], "1大件／1小件")
+            self.assertEqual(order["聯絡電話"], "0900000000")
+            self.assertEqual(order["備註"], "第一航廈")
+
     def test_parse_api_returns_booking_time_and_complete_notes(self):
         with patch.object(order_app, "_db_initialized", True), patch.object(
             order_app, "get_db", side_effect=AssertionError("Unexpected database access")

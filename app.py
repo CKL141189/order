@@ -168,7 +168,7 @@ def parse_order(text):
     field_order = []
     text = re.sub(r'備[\s\u3000]+註', '備註', text)
     # Support both ： (fullwidth colon) and 1–3 spaces as field separator
-    pattern = "(" + "|".join(field_name_pattern(f) for f in _ALL_K_FIELDS) + ")(?:[：:]|[ \t]{1,3})"
+    pattern = "(" + "|".join(field_name_pattern(f) for f in _ALL_K_FIELDS) + r")(?:[ \t\u3000]*[：:]|[ \t]{1,3})"
     parts = re.split(pattern, text)
     for i in range(1, len(parts) - 1, 2):
         key = parts[i]
@@ -247,9 +247,14 @@ def parse_orders(raw_text):
         return re.search(r'([BbKk]\d{10,}(?:-\d+)?)', line)
 
     blocks = []  # each entry: [fmt, lines_list]
-    for line in lines:
+    for i, line in enumerate(lines):
         if _is_k_start(line):
             blocks.append(["K", [line]])
+        elif (re.fullmatch(r'VH[0-9]{4,}(?:-[0-9]+)?', line, re.IGNORECASE)
+              and i + 1 < len(lines)
+              and re.match(r'(?:用車日期|預約日期)[ \t\u3000]*[：:]', lines[i + 1])):
+            # A bare VH code is a header only when it introduces a booking date.
+            blocks.append(["K", ["訂單號碼：" + line]])
         else:
             id_match = _find_loose_order_id(line)
             if id_match:
