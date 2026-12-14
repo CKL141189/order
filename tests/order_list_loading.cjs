@@ -35,6 +35,30 @@ function runtime() {
   } };
 }
 
+test('simple output keeps child-seat notes and hyphenated house numbers', () => {
+  const { context } = runtime();
+  context.order = {
+    '預約時間': '上午 06：30', '服務項目': '送機',
+    '接送地址': '苗栗縣公館鄉尖山村12鄰302-7號',
+    '備註': '送機2200 需要一台汽座200（4歲4個月）'
+  };
+  const result = vm.runInContext('generateSimpleParts(order)', context);
+  assert.equal(result.line1, '06:30 苗栗縣公館鄉尖山村12鄰302-7號送機');
+  assert.equal(result.line3, context.order['備註']);
+  assert.equal(vm.runInContext("cleanAddressText('台北市測試路12號-新北市測試路7號')", context),
+    '台北市測試路12號→新北市測試路7號');
+});
+
+test('simple output puts specified pickup time before the flight', () => {
+  const { context } = runtime();
+  context.order = {
+    '預約時間': '下午 19：30指定時間', '服務項目': '接機',
+    '航班編號': 'EVA Air BR226', '接送地址': '台北市士林區中山北路七段82巷10弄'
+  };
+  assert.equal(vm.runInContext('generateSimpleParts(order).line1', context),
+    '19:30 指定時間 EVA Air BR226接機台北市士林區中山北路七段');
+});
+
 test('stalled order requests leave loading state and show a timeout message', async () => {
   const { context, element, expire } = runtime();
   const pending = vm.runInContext('loadOrderPage(1)', context);
