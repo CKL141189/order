@@ -43,9 +43,9 @@
         <button class="btn-driver-del" onclick="removeDriver(this, event)">刪除</button>
       </div>
       <div class="card-footer-btns">
+        <button class="btn-no-driver btn-passenger-cancel" aria-pressed="{{ 'true' if order.get('_passenger_cancelled') else 'false' }}" onclick="togglePassengerCancelled(this, event)">{{ '撤銷乘客取消' if order.get('_passenger_cancelled') else '乘客取消' }}</button>
         <button class="btn-assign-driver" onclick="assignDriver(this, event)">目前無司機</button>
         <button class="btn-no-driver" onclick="markNoDriver(this, event)">無司機服務</button>
-        <button class="btn-no-driver btn-passenger-cancel" aria-pressed="{{ 'true' if order.get('_passenger_cancelled') else 'false' }}" onclick="togglePassengerCancelled(this, event)">{{ '撤銷乘客取消' if order.get('_passenger_cancelled') else '乘客取消' }}</button>
       </div>
       <div class="card-note">
         <textarea class="note-input" placeholder="內部備註…" onclick="event.stopPropagation()" onblur="saveNote(this)" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();this.blur()}">{{ order.get('note', '') }}</textarea>
