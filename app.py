@@ -629,6 +629,8 @@ def purge_orders():
 @app.route("/api/orders/<int:order_id>", methods=["POST"])
 def update_order(order_id):
     data = request.get_json()
+    if "_passenger_cancelled" in data and not isinstance(data["_passenger_cancelled"], bool):
+        return jsonify({"ok": False}), 400
     with get_db() as conn:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.execute("SELECT data FROM orders WHERE id=%s", (order_id,))
@@ -637,6 +639,11 @@ def update_order(order_id):
                 return jsonify({"ok": False}), 404
             order = json.loads(row["data"])
             order.update({k: v for k, v in data.items() if not k.startswith("_")})
+            if "_passenger_cancelled" in data:
+                if data["_passenger_cancelled"]:
+                    order["_passenger_cancelled"] = True
+                else:
+                    order.pop("_passenger_cancelled", None)
             cur.execute("UPDATE orders SET data=%s WHERE id=%s",
                         (json.dumps(order, ensure_ascii=False), order_id))
     return jsonify({"ok": True, "order": order})

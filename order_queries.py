@@ -20,6 +20,7 @@ WITH listing AS (
         (listing_meta->>'invoice')::boolean AS invoice,
         (listing_meta->>'luxury')::boolean AS luxury,
         (listing_meta->>'svc')::boolean AS svc,
+        data::jsonb @> '{"_passenger_cancelled":true}'::jsonb AS cancelled,
         COALESCE(d.name, '') <> '' AS assigned
     FROM orders o LEFT JOIN drivers d ON d.order_id = o.id::text
 )
@@ -38,7 +39,7 @@ def date_number(value):
 def list_options(args, default_date):
     sort = args.get("sort", "date")
     driver = args.get("driver", "all")
-    if sort not in ("date", "created") or driver not in ("all", "assigned", "unassigned"):
+    if sort not in ("date", "created") or driver not in ("all", "assigned", "unassigned", "cancelled"):
         raise ValueError("invalid_filter")
     try:
         page = max(1, int(args.get("page", 1)))
@@ -79,9 +80,11 @@ def scope_clause(options):
 def filter_clause(options):
     terms = []
     if options["driver"] == "assigned":
-        terms.append("assigned")
+        terms.append("assigned AND NOT cancelled")
     elif options["driver"] == "unassigned":
-        terms.append("NOT assigned")
+        terms.append("NOT assigned AND NOT cancelled")
+    elif options["driver"] == "cancelled":
+        terms.append("cancelled")
     terms.extend(name for name in ("invoice", "luxury", "svc") if options[name])
     return " AND ".join(terms) or "TRUE"
 
@@ -97,8 +100,9 @@ def get_order_page(get_db, options):
                 scoped AS MATERIALIZED (SELECT * FROM listing WHERE {scope}),
                 counts AS (
                 SELECT count(*) AS total,
-                    count(*) FILTER (WHERE assigned) AS assigned,
-                    count(*) FILTER (WHERE NOT assigned) AS unassigned,
+                    count(*) FILTER (WHERE assigned AND NOT cancelled) AS assigned,
+                    count(*) FILTER (WHERE NOT assigned AND NOT cancelled) AS unassigned,
+                    count(*) FILTER (WHERE cancelled) AS cancelled,
                     count(*) FILTER (WHERE invoice) AS invoice,
                     count(*) FILTER (WHERE luxury) AS luxury,
                     count(*) FILTER (WHERE svc) AS svc,
@@ -125,7 +129,7 @@ def get_order_page(get_db, options):
             rows = cur.fetchall()
     # The left join keeps one metadata row even when no orders match.
     meta = rows[0]
-    counts = {key: meta[key] for key in ("total", "assigned", "unassigned", "invoice", "luxury", "svc")}
+    counts = {key: meta[key] for key in ("total", "assigned", "unassigned", "cancelled", "invoice", "luxury", "svc")}
     orders, drivers = [], {}
     for row in rows:
         if row["id"] is None:

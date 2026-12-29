@@ -100,6 +100,9 @@ body { font-family: "Microsoft JhengHei", Arial, sans-serif; background: #f0f2f5
 }
 .btn-no-driver:hover { background: #f9f9f9; color: #95a5a6; }
 .card-footer-btns { display: flex; }
+.card-footer-btns > button { flex: 1 1 0; width: auto; min-width: 0; }
+.order-card[data-has-driver="yes"] .card-footer-btns > button:not(.btn-passenger-cancel) { display: none; }
+.btn-passenger-cancel { color: #a13a33; }
 .card-created { font-size: 0.75rem; color: #bbb; padding: 3px 14px 7px; text-align: right; }
 
 /* Search bar */
@@ -143,6 +146,7 @@ body { font-family: "Microsoft JhengHei", Arial, sans-serif; background: #f0f2f5
 .chtag.inv { background: rgba(211,84,0,0.9); }
 .chtag.lux { background: rgba(142,68,173,0.9); }
 .chtag.svc { background: rgba(22,160,133,0.9); }
+.chtag.passenger-cancelled { background: #a13a33; }
 .btn-card-action {
   border: 1px solid rgba(255,255,255,0.55); background: rgba(255,255,255,0.15);
   color: #fff; padding: 5px 13px; border-radius: 4px; cursor: pointer;
@@ -398,6 +402,9 @@ button { padding: 9px 22px; border: none; border-radius: 6px; cursor: pointer; f
     </button>
     <button class="tab-btn driver-filter-btn" data-driver-filter="unassigned" onclick="switchDriverFilter('unassigned', this)">
       目前無司機 <span class="tab-count" id="cnt-unassigned"></span>
+    </button>
+    <button class="tab-btn driver-filter-btn" data-driver-filter="cancelled" onclick="switchDriverFilter('cancelled', this)">
+      乘客取消 <span class="tab-count" id="cnt-cancelled"></span>
     </button>
   </div>
   <!-- Special Filters -->
@@ -1506,7 +1513,7 @@ function updateCounts() {
     const sub = btn.querySelector(".tab-sub");
     if (sub) sub.innerHTML = makeSubHtml(counts.invoice, counts.luxury, counts.svc);
   });
-  for (const key of ["assigned", "unassigned", "invoice", "luxury", "svc"]) {
+  for (const key of ["assigned", "unassigned", "cancelled", "invoice", "luxury", "svc"]) {
     const el = document.getElementById("cnt-" + key);
     if (el) el.textContent = scopeCounts ? `(${scopeCounts[key]})` : "…";
   }
@@ -1695,16 +1702,13 @@ function apiSetDriver(orderId, name) {
 
 function setCardDriver(card, name) {
   const driverDiv = card.querySelector(".card-driver");
-  const footerBtns = card.querySelector(".card-footer-btns");
   if (name) {
     driverDiv.querySelector(".driver-name").textContent = name;
     driverDiv.classList.remove("hidden");
-    if (footerBtns) footerBtns.style.display = "none";
     card.classList.add("has-driver");
     card.dataset.hasDriver = "yes";
   } else {
     driverDiv.classList.add("hidden");
-    if (footerBtns) footerBtns.style.display = "";
     card.classList.remove("has-driver");
     card.dataset.hasDriver = "no";
   }
@@ -1719,6 +1723,21 @@ async function markNoDriver(btn, event) {
     setCardDriver(card, res.name || "已有司機服務");
   } catch (err) {
     alert("司機服務儲存失敗，請再試一次。");
+  }
+}
+
+async function togglePassengerCancelled(btn, event) {
+  event.stopPropagation();
+  const card = btn.closest(".order-card");
+  const cancelled = btn.getAttribute("aria-pressed") !== "true";
+  btn.disabled = true;
+  try {
+    await postJson(`/api/orders/${card.dataset.id}`, { _passenger_cancelled: cancelled });
+    refreshOrdersAfterChange();
+  } catch (err) {
+    alert("乘客取消狀態儲存失敗，請再試一次。");
+  } finally {
+    btn.disabled = false;
   }
 }
 

@@ -6,7 +6,7 @@ from contextlib import contextmanager
 import json
 import os
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import psycopg2
 
@@ -74,9 +74,30 @@ class OrderQueryPostgresTests(unittest.TestCase):
 
     def test_counts_are_scope_wide_and_filters_combine(self):
         result = self.page(invoice="1", luxury="1", driver="assigned")
-        self.assertEqual(result["counts"], {"total": 120, "assigned": 60, "unassigned": 60, "invoice": 40, "luxury": 24, "svc": 17})
+        self.assertEqual(result["counts"], {"total": 120, "assigned": 60, "unassigned": 60, "cancelled": 0, "invoice": 40, "luxury": 24, "svc": 17})
         self.assertEqual([o["_id"] for o in result["orders"]], ["30", "60", "90", "120"])
         self.assertEqual(result["total"], 4)
+
+    def test_passenger_cancelled_filter_retains_order_and_driver(self):
+        import app as order_app
+        with patch.object(order_app, "_db_initialized", True), patch.object(order_app, "get_db", self.get_db):
+            client = order_app.app.test_client()
+            for order_id in (1, 2, 123):
+                response = client.post(f"/api/orders/{order_id}", json={"_passenger_cancelled": True})
+                self.assertEqual(response.status_code, 200)
+            result = self.page(driver="cancelled")
+            self.assertEqual([o["_id"] for o in result["orders"]], ["1", "2"])
+            self.assertEqual(result["drivers"], {"2": "Test driver"})
+            self.assertEqual(result["counts"]["cancelled"], 2)
+            self.assertEqual(self.page()["total"], 120)
+            self.assertEqual(self.page(driver="assigned")["total"], 59)
+            self.assertEqual(self.page(driver="unassigned")["total"], 59)
+            self.assertEqual([o["_id"] for o in self.page(driver="cancelled", q="TEST-123")["orders"]], ["123"])
+            html = client.get("/api/orders?tab=10/21&driver=cancelled").get_json()["html"]
+            self.assertEqual(html.count('class="chtag passenger-cancelled"'), 2)
+            self.assertEqual(client.post("/api/orders/2", json={"_passenger_cancelled": False}).status_code, 200)
+            self.assertEqual(self.page(driver="cancelled")["total"], 1)
+            self.assertEqual(self.page(driver="assigned")["drivers"]["2"], "Test driver")
 
     def test_created_date_is_filtered_and_sorted_not_booking_date(self):
         result = self.page(sort="created")

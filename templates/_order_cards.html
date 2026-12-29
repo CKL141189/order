@@ -15,11 +15,12 @@
             <button class="btn-card-action btn-share-card" onclick="shareCard(this, event)">分享</button>
           </div>
         </div>
-        {% if _has_inv or _has_lux or _has_svc %}
+        {% if _has_inv or _has_lux or _has_svc or order.get('_passenger_cancelled') %}
         <div class="card-header-tags">
           {% if _has_inv %}<span class="chtag inv">發票</span>{% endif %}
           {% if _has_lux %}<span class="chtag lux">LM/Alphard</span>{% endif %}
           {% if _has_svc %}<span class="chtag svc">單程/包車</span>{% endif %}
+          {% if order.get('_passenger_cancelled') %}<span class="chtag passenger-cancelled">乘客取消</span>{% endif %}
         </div>
         {% endif %}
       </div>
@@ -41,9 +42,10 @@
         <button class="btn-driver-edit" onclick="editDriver(this, event)">編輯</button>
         <button class="btn-driver-del" onclick="removeDriver(this, event)">刪除</button>
       </div>
-      <div class="card-footer-btns" {% if drivers.get(order._id | string) %}style="display:none"{% endif %}>
+      <div class="card-footer-btns">
         <button class="btn-assign-driver" onclick="assignDriver(this, event)">目前無司機</button>
         <button class="btn-no-driver" onclick="markNoDriver(this, event)">無司機服務</button>
+        <button class="btn-no-driver btn-passenger-cancel" aria-pressed="{{ 'true' if order.get('_passenger_cancelled') else 'false' }}" onclick="togglePassengerCancelled(this, event)">{{ '撤銷乘客取消' if order.get('_passenger_cancelled') else '乘客取消' }}</button>
       </div>
       <div class="card-note">
         <textarea class="note-input" placeholder="內部備註…" onclick="event.stopPropagation()" onblur="saveNote(this)" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();this.blur()}">{{ order.get('note', '') }}</textarea>
