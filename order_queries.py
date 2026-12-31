@@ -53,6 +53,11 @@ def list_options(args, default_date):
                "invoice": args.get("invoice") == "1", "luxury": args.get("luxury") == "1",
                "svc": args.get("svc") == "1", "start": None, "end": None}
     year = int(default_date[:4]) if re.match(r"^\d{4}/", default_date) else datetime.now().year
+    if options["q"]:
+        options["today"] = date_number(default_date, year)
+        options["period"] = args.get("period", "auto")
+        if options["period"] not in ("auto", "upcoming", "past", "all"):
+            raise ValueError("invalid_period")
     if tab not in ("custom", "all", "review"):
         options["start"] = options["end"] = date_number(tab, year)
     elif tab == "custom":
@@ -100,11 +105,37 @@ def get_order_page(get_db, options):
     scope, params = scope_clause(options)
     filters = filter_clause(options)
     ordering = "created_at DESC, id DESC" if options["sort"] == "created" else "booking_day ASC NULLS LAST, time_minutes ASC, id ASC"
+    scoped = f"scoped AS MATERIALIZED (SELECT * FROM listing WHERE {scope})"
+    search_columns = search_join = ""
+    if options["q"]:
+        # Resolve the default period against all matches, not just this page.
+        scoped = f"""
+            hits AS MATERIALIZED (
+                SELECT *, booking_day < %s AS past FROM listing WHERE {scope}
+            ), totals AS (
+                SELECT count(*) FILTER (WHERE {filters}) AS all_count,
+                    count(*) FILTER (WHERE {filters} AND past) AS past_count,
+                    count(*) FILTER (WHERE {filters} AND NOT past) AS upcoming_count
+                FROM hits
+            ), periods AS (
+                SELECT *, CASE WHEN %s <> 'auto' THEN %s
+                    WHEN upcoming_count > 0 OR all_count = 0 THEN 'upcoming'
+                    WHEN past_count > 0 THEN 'past' ELSE 'all' END AS period
+                FROM totals
+            ), scoped AS MATERIALIZED (
+                SELECT hits.*, period FROM hits CROSS JOIN periods
+                WHERE period = 'all' OR past = (period = 'past')
+            )"""
+        params = [options["today"], *params, options["period"], options["period"]]
+        search_columns = "periods.*,"
+        search_join = "CROSS JOIN periods"
+        ordering = """CASE WHEN period = 'past' THEN -booking_day ELSE booking_day END NULLS LAST,
+                      CASE WHEN period = 'past' THEN -time_minutes ELSE time_minutes END, id"""
     with get_db() as conn:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.execute("SET LOCAL statement_timeout = '15s'")
             cur.execute(LISTING_CTE + f""",
-                scoped AS MATERIALIZED (SELECT * FROM listing WHERE {scope}),
+                {scoped},
                 counts AS (
                 SELECT count(*) AS total,
                     count(*) FILTER (WHERE assigned AND NOT cancelled) AS assigned,
@@ -120,9 +151,9 @@ def get_order_page(get_db, options):
                         least(%s, greatest(1, (matched + {PAGE_SIZE - 1}) / {PAGE_SIZE})) AS page
                     FROM counts
                 )
-                SELECT counts.*, pagination.page, pagination.pages,
+                SELECT counts.*, pagination.page, pagination.pages, {search_columns}
                     cards.id, payload.data::jsonb AS doc, cards.driver_name, cards.booking_day, cards.review
-                FROM counts CROSS JOIN pagination
+                FROM counts CROSS JOIN pagination {search_join}
                 LEFT JOIN LATERAL (
                     SELECT id, driver_name, booking_day, review,
                         row_number() OVER (ORDER BY {ordering}) AS position
@@ -143,6 +174,8 @@ def get_order_page(get_db, options):
             continue
         order = dict(row["doc"])
         day = row["booking_day"]
+        if options["q"] and day and day < options["today"]:
+            order["_past"] = True
         if day:
             order["_booking_date"] = f"{day // 10000}/{day // 100 % 100}/{day % 100}"
         order["_year_review"] = row["review"]
@@ -150,7 +183,11 @@ def get_order_page(get_db, options):
         orders.append(order)
         if row["driver_name"]:
             drivers[order["_id"]] = row["driver_name"]
-    return {"orders": orders, "drivers": drivers, "counts": counts,
+    search = {}
+    if options["q"]:
+        search = {"period": meta["period"], "period_counts": {
+            key: meta[key + "_count"] for key in ("upcoming", "past", "all")}}
+    return {**search, "orders": orders, "drivers": drivers, "counts": counts,
             "total": meta["matched"], "page": meta["page"], "pages": meta["pages"], "page_size": PAGE_SIZE}
 
 

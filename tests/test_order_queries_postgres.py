@@ -127,6 +127,25 @@ class OrderQueryPostgresTests(unittest.TestCase):
         self.assertEqual(result["orders"][0]["_id"], "122")
         self.assertTrue(all(o["created_at"].startswith("2026/10/21") for o in result["orders"]))
 
+    def test_search_periods_use_booking_day_before_pagination(self):
+        with self.conn.cursor() as cur:
+            for day in ("2026/12/30", "2026/12/31", "2027/1/1", "2025/12/31", ""):
+                cur.execute("INSERT INTO orders (data) VALUES (%s)", (json.dumps({
+                    "訂單號碼": "ROUND", "預約日期": day, "預約時間": "上午01:00",
+                    "created_at": "2026/12/31 13:00"}),))
+        def search(q="ROUND", **kwargs):
+            return get_order_page(self.get_db, list_options({"q": q, **kwargs}, "2026/12/31"))
+        result = search(sort="created")
+        self.assertEqual(result["period_counts"], {"upcoming": 2, "past": 2, "all": 5})
+        self.assertEqual([o["預約日期"] for o in result["orders"]], ["2026/12/31", "2027/1/1"])
+        past = search(period="past")
+        self.assertEqual([o["預約日期"] for o in past["orders"]], ["2026/12/30", "2025/12/31"])
+        self.assertTrue(all(o["_past"] for o in past["orders"]))
+        self.assertEqual(search(period="all")["total"], 5)
+        self.assertEqual(search("TEST-", page="2")["period"], "past")
+        self.assertEqual(search("TEST-", page="2")["total"], 123)
+        self.assertEqual(search("TEST-", period="upcoming")["total"], 0)
+
     def test_global_search_and_literal_wildcards(self):
         self.assertEqual(self.page(q="test-123")["total"], 1)
         self.assertEqual(self.page(q="0900000123")["total"], 1)

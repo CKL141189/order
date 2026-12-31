@@ -107,6 +107,9 @@ body { font-family: "Microsoft JhengHei", Arial, sans-serif; background: #f0f2f5
 
 /* Search bar */
 .search-bar { margin-bottom: 16px; }
+#searchPeriods { margin: 8px 0 0; }
+#searchPeriods[hidden] { display: none; }
+#searchPeriods button { padding: 7px 9px; }
 .search-input-wrap {
   position: relative; display: inline-flex; align-items: center;
   width: 260px; max-width: 100%;
@@ -197,6 +200,7 @@ body { font-family: "Microsoft JhengHei", Arial, sans-serif; background: #f0f2f5
 .btn-save { background: #4a90e2; color: #fff; }
 .btn-save:hover { background: #357abd; }
 .order-card.is-pickup .card-header { background: #27ae60; }
+.order-card.is-past .card-header { background: #68727b; }
 .order-card.has-driver .card-driver { background: #fdecea; border-color: #f5c6cb; }
 .order-card.has-driver .driver-label { color: #e74c3c; }
 .order-card.conflict { opacity: 0.5; filter: grayscale(50%); cursor: pointer; }
@@ -427,6 +431,11 @@ button { padding: 9px 22px; border: none; border-radius: 6px; cursor: pointer; f
       <input type="text" id="searchInput" placeholder="搜尋訂單號碼或電話…" oninput="queueSearch()">
       <button class="btn-search-clear" onclick="clearSearch()">✕</button>
     </div>
+    <div class="tabs-bar" id="searchPeriods" role="group" aria-label="服務日期" hidden>
+      {% for period, label in [('upcoming', '待服務'), ('past', '已過期'), ('all', '全部')] %}
+      <button class="tab-btn" data-period="{{ period }}" aria-pressed="false" onclick="switchPeriod(this.dataset.period)">{{ label }} <span class="tab-count"></span></button>
+      {% endfor %}
+    </div>
   </div>
 
   <!-- Toolbar -->
@@ -516,6 +525,7 @@ button { padding: 9px 22px; border: none; border-radius: 6px; cursor: pointer; f
 <script>
 let currentTab = "{{ date_tabs[1].date_key }}";
 let currentDriverFilter = "all";
+let searchPeriod = "auto";
 let currentView = "detailed";
 let currentInvoiceFilter = false;
 let currentLuxuryFilter = false;
@@ -1326,6 +1336,7 @@ async function loadOrderPage(page = 1, preserveSelection = false) {
   });
   if (dateRangeFrom) params.set("start", dateRangeFrom);
   if (dateRangeTo) params.set("end", dateRangeTo);
+  if (params.get("q")) params.set("period", searchPeriod);
   let loaded = false;
   try {
     const cached = pendingWrites ? null : cachedOrderPage(params.toString());
@@ -1337,6 +1348,7 @@ async function loadOrderPage(page = 1, preserveSelection = false) {
     totalPages = data.pages;
     pageTotal = data.total;
     scopeCounts = data.counts;
+    showSearchPeriods(data);
     initServiceTypes();
     switchView(currentView);
     document.querySelectorAll(".order-card").forEach(card => {
@@ -1350,6 +1362,7 @@ async function loadOrderPage(page = 1, preserveSelection = false) {
   } catch (err) {
     if (err.name === "AbortError" || requestId !== listRequestId) return;
     // Stale cards must not remain editable under a different date/filter.
+    showSearchPeriods(null);
     document.getElementById("orderGrid").innerHTML = "";
     pageTotal = 0;
     totalPages = currentPage = 1;
@@ -1427,7 +1440,26 @@ function applyFilters() {
   loadOrderPage(1);
 }
 
+function showSearchPeriods(data) {
+  const bar = document.getElementById("searchPeriods");
+  bar.hidden = !data?.period_counts;
+  if (bar.hidden) return;
+  bar.querySelectorAll("button").forEach(btn => {
+    const key = btn.dataset.period;
+    btn.classList.toggle("active", key === data.period);
+    btn.setAttribute("aria-pressed", String(key === data.period));
+    btn.querySelector(".tab-count").textContent = `(${data.period_counts[key]})`;
+  });
+}
+
+function switchPeriod(period) {
+  searchPeriod = period;
+  applyFilters();
+}
+
 function queueSearch() {
+  searchPeriod = "auto";
+  showSearchPeriods(null);
   pauseBackgroundLoads();
   clearTimeout(searchTimer);
   if (listController) listController.abort();
@@ -1437,6 +1469,8 @@ function queueSearch() {
 }
 
 function clearSearch() {
+  searchPeriod = "auto";
+  showSearchPeriods(null);
   document.getElementById("searchInput").value = "";
   applyFilters();
 }
