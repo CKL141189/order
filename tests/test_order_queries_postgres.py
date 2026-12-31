@@ -39,7 +39,29 @@ class OrderQueryPostgresTests(unittest.TestCase):
         yield self.conn
 
     def page(self, **args):
-        return get_order_page(self.get_db, list_options(args, "10/21"))
+        return get_order_page(self.get_db, list_options(args, "2026/10/21"))
+
+    def test_calendar_years_and_review(self):
+        with self.conn.cursor() as cur:
+            for date, created in [("1/5", "2026/12/31"), ("1/5", "2025/12/31"),
+                                  ("2028/1/5", "2026/12/31"), ("1/5", ""), ("12/31", "2027/1/1")]:
+                cur.execute("INSERT INTO orders (data) VALUES (%s)", (json.dumps({"預約日期": date, "created_at": created}),))
+        for year in (2026, 2027, 2028):
+            page = self.page(tab=f"{year}/1/5")
+            self.assertEqual(page["total"], 1)
+            self.assertEqual(page["orders"][0]["_booking_date"], f"{year}/1/5")
+        self.assertEqual(self.page(tab="2026/12/31", sort="created")["total"], 2)
+        self.assertEqual(self.page(tab="custom", start="2026/12/31", end="2027/1/5")["total"], 2)
+        self.assertEqual(self.page(tab="review")["total"], 2)
+        self.assertEqual(self.page(tab="review", q="TEST-001")["total"], 0)
+        counts = {r["date"]: r["total"] for r in get_order_summary(self.get_db, "date")}
+        self.assertEqual([counts[d] for d in (20260105, 20270105, 20280105)], [1, 1, 1])
+        import app as order_app
+        with patch.object(order_app, "_db_initialized", True), patch.object(order_app, "get_db", self.get_db):
+            response = order_app.app.test_client().post("/api/orders/127", json={"預約日期": "2029-01-05"})
+            self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.page(tab="review")["total"], 1)
+        self.assertEqual(self.page(tab="2029/1/5")["total"], 1)
 
     def test_pages_are_bounded_stable_and_nonoverlapping(self):
         first, second, last = self.page(), self.page(page="2"), self.page(page="999")
@@ -65,7 +87,7 @@ class OrderQueryPostgresTests(unittest.TestCase):
         @contextmanager
         def get_db():
             yield connection
-        result = get_order_page(get_db, list_options({}, "10/21"))
+        result = get_order_page(get_db, list_options({}, "2026/10/21"))
         reads = [call.args[0] for cur in cursors for call in cur.execute.call_args_list
                  if call.args[0].lstrip().startswith("WITH")]
         self.assertEqual(len(reads), 1)
@@ -93,7 +115,7 @@ class OrderQueryPostgresTests(unittest.TestCase):
             self.assertEqual(self.page(driver="assigned")["total"], 59)
             self.assertEqual(self.page(driver="unassigned")["total"], 59)
             self.assertEqual([o["_id"] for o in self.page(driver="cancelled", q="TEST-123")["orders"]], ["123"])
-            html = client.get("/api/orders?tab=10/21&driver=cancelled").get_json()["html"]
+            html = client.get("/api/orders?tab=2026/10/21&driver=cancelled").get_json()["html"]
             self.assertEqual(html.count('class="chtag passenger-cancelled"'), 2)
             self.assertEqual(client.post("/api/orders/2", json={"_passenger_cancelled": False}).status_code, 200)
             self.assertEqual(self.page(driver="cancelled")["total"], 1)
@@ -113,29 +135,29 @@ class OrderQueryPostgresTests(unittest.TestCase):
 
     def test_summary_includes_dates_outside_current_page(self):
         rows = get_order_summary(self.get_db, "date")
-        self.assertEqual(rows, [{"date": 1021, "total": 120, "invoice": 40, "luxury": 24, "svc": 17},
-                                {"date": 1027, "total": 3, "invoice": 1, "luxury": 0, "svc": 0}])
+        self.assertEqual(rows, [{"date": 20261021, "total": 120, "invoice": 40, "luxury": 24, "svc": 17},
+                                {"date": 20261027, "total": 3, "invoice": 1, "luxury": 0, "svc": 0}])
         self.assertEqual([r["total"] for r in get_order_summary(self.get_db, "created")], [62, 61])
 
     def test_date_query_uses_stored_metadata_index(self):
         from order_queries import LISTING_CTE
         with self.conn.cursor() as cur:
             cur.execute("SET LOCAL enable_seqscan = off")
-            cur.execute("EXPLAIN (FORMAT JSON) " + LISTING_CTE + " SELECT id FROM listing WHERE booking_day=1027")
+            cur.execute("EXPLAIN (FORMAT JSON) " + LISTING_CTE + " SELECT id FROM listing WHERE booking_day=20261027")
             plan = json.dumps(cur.fetchone()[0])
-        self.assertIn('orders_booking_day_idx', plan)
+        self.assertIn('orders_calendar_booking_day_idx', plan)
         self.assertNotIn('CTE parsed', plan)
 
     def test_normalized_dates_custom_range_and_empty_day(self):
         with self.conn.cursor() as cur:
-            cur.execute("UPDATE orders SET data=%s WHERE id=1", (json.dumps({"預約日期": "05／16 星期六", "預約時間": "上午 03：20"}),))
+            cur.execute("UPDATE orders SET data=%s WHERE id=1", (json.dumps({"預約日期": "2026／05／16 星期六", "預約時間": "上午 03：20"}),))
         self.assertEqual(self.page(tab="5/16")["total"], 1)
         self.assertEqual(self.page(tab="custom", start="10/21", end="10/27")["total"], 122)
         empty = self.page(tab="1/1")
         self.assertEqual((empty["orders"], empty["total"], empty["pages"], empty["page"]), ([], 0, 1, 1))
 
     def test_metadata_migration_preserves_raw_text_and_restores_recompute(self):
-        raw = '{"預約日期":"5/16", "預約時間":"下午19：00", "_field_order":["預約日期","預約時間"]}'
+        raw = '{"預約日期":"2026/5/16", "預約時間":"下午19：00", "_field_order":["預約日期","預約時間"]}'
         with self.conn.cursor() as cur:
             cur.execute("INSERT INTO orders (data) VALUES (%s) RETURNING id", (raw,))
             order_id = cur.fetchone()[0]
@@ -146,7 +168,7 @@ class OrderQueryPostgresTests(unittest.TestCase):
 
     def test_edits_driver_changes_and_deletes_are_visible_immediately(self):
         with self.conn.cursor() as cur:
-            cur.execute("UPDATE orders SET data=%s WHERE id=1", (json.dumps({"預約日期": "10/27", "備註": "開發票", "預約時間": "上午01:00"}),))
+            cur.execute("UPDATE orders SET data=%s WHERE id=1", (json.dumps({"預約日期": "2026/10/27", "備註": "開發票", "預約時間": "上午01:00"}),))
             cur.execute("INSERT INTO drivers VALUES ('1', 'New driver')")
         result = self.page(tab="10/27", invoice="1", driver="assigned")
         self.assertEqual([o["_id"] for o in result["orders"]], ["1"])

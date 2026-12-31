@@ -12,8 +12,9 @@ PAGE_SIZE = 100
 LISTING_CTE = r"""
 WITH listing AS (
     SELECT o.id, COALESCE(d.name, '') AS driver_name,
-        (listing_meta->>'booking_day')::int AS booking_day,
-        (listing_meta->>'created_day')::int AS created_day,
+        (calendar_meta->>'booking_day')::int AS booking_day,
+        (calendar_meta->>'created_day')::int AS created_day,
+        (calendar_meta->>'review')::boolean AS review,
         listing_meta->>'created_at' AS created_at,
         (listing_meta->>'time_minutes')::int AS time_minutes,
         listing_meta->>'search_text' AS search_text,
@@ -27,13 +28,14 @@ WITH listing AS (
 """
 
 
-def date_number(value):
-    match = re.fullmatch(r"\s*(\d{1,2})\s*[/／]\s*(\d{1,2})\s*", value or "")
+def date_number(value, default_year):
+    match = re.fullmatch(r"\s*(?:(\d{4})[/／-])?(\d{1,2})\s*[/／-]\s*(\d{1,2})\s*", value or "")
     if not match:
         raise ValueError("invalid_date")
-    month, day = map(int, match.groups())
-    datetime(2000, month, day)
-    return month * 100 + day
+    year = int(match[1] or default_year)
+    month, day = int(match[2]), int(match[3])
+    datetime(year, month, day)
+    return year * 10000 + month * 100 + day
 
 
 def list_options(args, default_date):
@@ -50,26 +52,31 @@ def list_options(args, default_date):
                "q": args.get("q", "").strip()[:200], "tab": tab,
                "invoice": args.get("invoice") == "1", "luxury": args.get("luxury") == "1",
                "svc": args.get("svc") == "1", "start": None, "end": None}
-    if tab not in ("custom", "all"):
-        options["start"] = options["end"] = date_number(tab)
+    year = int(default_date[:4]) if re.match(r"^\d{4}/", default_date) else datetime.now().year
+    if tab not in ("custom", "all", "review"):
+        options["start"] = options["end"] = date_number(tab, year)
     elif tab == "custom":
         for name in ("start", "end"):
             if args.get(name):
-                options[name] = date_number(args[name])
+                options[name] = date_number(args[name], year)
+        if options["start"] and options["end"] and options["start"] > options["end"]:
+            raise ValueError("invalid_range")
     return options
 
 
 def scope_clause(options):
     if options["q"]:
         # strpos treats percent signs and underscores as literal search characters.
-        return "strpos(search_text, lower(%s)) > 0", [options["q"]]
+        prefix = "review AND " if options["tab"] == "review" else ""
+        return prefix + "strpos(search_text, lower(%s)) > 0", [options["q"]]
+    if options["tab"] == "review":
+        return "review", []
     date_column = "created_day" if options["sort"] == "created" else "booking_day"
     start, end = options["start"], options["end"]
     if start is not None and end is not None:
         if start == end:
             return f"{date_column} = %s", [start]
-        join = "OR" if start > end else "AND"
-        return f"({date_column} >= %s {join} {date_column} <= %s)", [start, end]
+        return f"({date_column} >= %s AND {date_column} <= %s)", [start, end]
     if start is not None:
         return f"{date_column} >= %s", [start]
     if end is not None:
@@ -114,10 +121,10 @@ def get_order_page(get_db, options):
                     FROM counts
                 )
                 SELECT counts.*, pagination.page, pagination.pages,
-                    cards.id, payload.data::jsonb AS doc, cards.driver_name
+                    cards.id, payload.data::jsonb AS doc, cards.driver_name, cards.booking_day, cards.review
                 FROM counts CROSS JOIN pagination
                 LEFT JOIN LATERAL (
-                    SELECT id, driver_name,
+                    SELECT id, driver_name, booking_day, review,
                         row_number() OVER (ORDER BY {ordering}) AS position
                     FROM scoped WHERE {filters}
                     ORDER BY {ordering} LIMIT {PAGE_SIZE}
@@ -135,6 +142,10 @@ def get_order_page(get_db, options):
         if row["id"] is None:
             continue
         order = dict(row["doc"])
+        day = row["booking_day"]
+        if day:
+            order["_booking_date"] = f"{day // 10000}/{day // 100 % 100}/{day % 100}"
+        order["_year_review"] = row["review"]
         order["_id"] = str(row["id"])
         orders.append(order)
         if row["driver_name"]:

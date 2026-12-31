@@ -100,6 +100,14 @@ tbody tr:hover { background: #f9fbff; }
   <form method="get" action="/stats">
     <div class="filter-section">
       <div class="filter-group">
+        <label>年份</label>
+        <select name="year">
+          {% for y in years %}
+          <option value="{{ y }}" {% if y == filter_year %}selected{% endif %}>{{ y }} 年</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="filter-group">
         <label>月份</label>
         <select name="month">
           {% for m in range(1, 13) %}
@@ -124,7 +132,7 @@ tbody tr:hover { background: #f9fbff; }
 
   <!-- Summary -->
   <div class="summary-bar">
-    顯示：<strong>{{ filter_month }} 月</strong>
+    顯示：<strong>{{ filter_year }} 年 {{ filter_month }} 月</strong>
     {% if filter_date %}的 <strong>{{ filter_date }}</strong>{% endif %}
     {% if search_phone %}，電話含「<strong>{{ search_phone }}</strong>」{% endif %}
     &nbsp;—&nbsp; 共 <strong>{{ working | length }}</strong> 筆已指定司機訂單

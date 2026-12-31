@@ -31,7 +31,7 @@
           {% if field not in skip and order.get(field) %}
           <div class="field-row">
             <span class="field-label">{{ field }}</span>
-            <span class="field-value {% if field == '付費方式' %}highlight{% endif %}">{{ order[field] }}</span>
+            <span class="field-value {% if field == '付費方式' %}highlight{% endif %}">{% if field == '預約日期' %}{{ order.get('_booking_date') or order[field] }}{% if order.get('_year_review') %}（年份待確認）{% endif %}{% else %}{{ order[field] }}{% endif %}</span>
           </div>
           {% endif %}
         {% endfor %}

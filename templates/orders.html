@@ -375,6 +375,7 @@ button { padding: 9px 22px; border: none; border-radius: 6px; cursor: pointer; f
       <span>自訂區間 <span class="tab-count" id="cnt-custom"></span></span>
       <span class="tab-sub" id="tsub-custom"></span>
     </button>
+    <button class="tab-btn date-tab-btn" data-tab="review" onclick="switchTab('review', this)">年份待確認</button>
   </div>
 
   <!-- Date Range Calendar -->
@@ -550,10 +551,8 @@ let summaryFailed = false;
 
 function dateToNum(s) {
   if (!s) return null;
-  const m = String(s).match(/(\d{1,2})\s*[／/]\s*(\d{1,2})/);
-  if (!m) return null;
-  const p = [Number(m[1]), Number(m[2])];
-  return p.length === 2 && !isNaN(p[0]) && !isNaN(p[1]) ? p[0] * 100 + p[1] : null;
+  const [year, month, day] = s.split("/").map(Number);
+  return year * 10000 + month * 100 + day || null;
 }
 
 function normalizeDateKey(s) {
@@ -568,8 +567,7 @@ function getCreatedDateKey(card) {
 }
 
 // ── Calendar ──
-let calYear = new Date().getFullYear();
-let calMonth = new Date().getMonth() + 1;
+let [calYear, calMonth] = todayDateKey.split("/").map(Number);
 let calRangeStart = null;
 let calRangeEnd = null;
 
@@ -607,7 +605,7 @@ function renderCalendar() {
   for (let d = 1; d <= totalDays; d++) {
     const btn = document.createElement("button");
     btn.className = "cal-day";
-    const key = m * 100 + d;
+    const key = y * 10000 + m * 100 + d;
     const cnt = dateCountMap[key] || 0;
     const invC = invMap[key] || 0, luxC = luxMap[key] || 0, svcC = svcMap[key] || 0;
     const subHtml = makeSubHtml(invC, luxC, svcC);
@@ -627,8 +625,8 @@ function renderCalendar() {
   }
   const txt = document.getElementById("calRangeText");
   if (!calRangeStart) txt.textContent = "點選開始日期";
-  else if (!calRangeEnd) txt.textContent = `${calRangeStart.month}/${calRangeStart.day} — 再點結束日期（可點同一天）`;
-  else txt.textContent = `${calRangeStart.month}/${calRangeStart.day} — ${calRangeEnd.month}/${calRangeEnd.day}`;
+  else if (!calRangeEnd) txt.textContent = `${calRangeStart.year}/${calRangeStart.month}/${calRangeStart.day} — 再點結束日期（可點同一天）`;
+  else txt.textContent = `${dateRangeFrom} 至 ${dateRangeTo}`;
 }
 
 function calSelectDay(y, m, d) {
@@ -639,8 +637,8 @@ function calSelectDay(y, m, d) {
     dateRangeFrom = null; dateRangeTo = null;
   } else {
     calRangeEnd = { year: y, month: m, day: d };
-    dateRangeFrom = `${calRangeStart.month}/${calRangeStart.day}`;
-    dateRangeTo   = `${calRangeEnd.month}/${calRangeEnd.day}`;
+    dateRangeFrom = `${calRangeStart.year}/${calRangeStart.month}/${calRangeStart.day}`;
+    dateRangeTo   = `${calRangeEnd.year}/${calRangeEnd.month}/${calRangeEnd.day}`;
     applyFilters();
   }
   renderCalendar();
@@ -677,6 +675,9 @@ function openEditModal(btn, event) {
     container.appendChild(row);
   });
   document.getElementById("editModal").classList.add("open");
+  const dateInput = container.querySelector('[name="預約日期"]');
+  dateInput.placeholder = "年/月/日";
+  if (data._booking_date && !data._year_review) dateInput.value = data._booking_date;
 }
 
 function closeEditModal() { document.getElementById("editModal").classList.remove("open"); }
@@ -936,6 +937,7 @@ function normalizeDetailValue(value) {
 }
 
 function pushDetailLine(lines, field, value) {
+  if (field === "預約日期") value = value.replace(/^\d{4}[/／-]/, "");
   const formatted = normalizeDetailValue(value);
   if (!formatted) return;
   const parts = formatted.split("\n").map(s => s.trim()).filter(Boolean);
@@ -1243,14 +1245,13 @@ function rememberOrderPage(key, data, background = false) {
 }
 
 function orderedPreloadDates(rows, anchorKey = todayDateKey) {
-  const year = new Date().getFullYear();
   const anchor = dateToNum(anchorKey);
-  const anchorTime = Date.UTC(year, Math.floor(anchor / 100) - 1, anchor % 100);
+  const timestamp = n => Date.UTC(Math.floor(n / 10000), Math.floor(n / 100) % 100 - 1, n % 100);
+  const anchorTime = timestamp(anchor);
   return rows.filter(row => row.total > 0 && row.date !== anchor).map(row => {
-    const month = Math.floor(row.date / 100), day = row.date % 100;
-    const distances = [year - 1, year, year + 1].map(y => (Date.UTC(y, month - 1, day) - anchorTime) / 86400000);
-    const distance = distances.sort((a, b) => Math.abs(a) - Math.abs(b))[0];
-    return { key: `${month}/${day}`, distance };
+    const year = Math.floor(row.date / 10000), month = Math.floor(row.date / 100) % 100, day = row.date % 100;
+    const distance = (timestamp(row.date) - anchorTime) / 86400000;
+    return { key: `${year}/${month}/${day}`, distance };
   }).sort((a, b) => Math.ceil(Math.abs(a.distance) / 2) - Math.ceil(Math.abs(b.distance) / 2) ||
     Math.abs(a.distance) - Math.abs(b.distance) || a.distance - b.distance).map(row => row.key);
 }
@@ -1496,7 +1497,6 @@ function updateCounts() {
       const from = dateToNum(dateRangeFrom), to = dateToNum(dateRangeTo);
       rows = (dateSummaries || []).filter(row => {
         if (!from && !to) return false;
-        if (from && to && from > to) return row.date >= from || row.date <= to;
         return (!from || row.date >= from) && (!to || row.date <= to);
       });
     } else if (tab === "all") {
@@ -1680,7 +1680,7 @@ function updateConflicts() {
     const data = getOrderData(card);
     const service = data["服務項目"] || "";
     const t = parseMinutes(data["預約時間"]);
-    const date = data["預約日期"] || "";
+    const date = data._booking_date || data["預約日期"] || "";
     if (t === null) return;
     if (service.includes("接機")) windows.push({ date, start: t - 30, end: t + 60 });
     else if (service.includes("送機")) windows.push({ date, start: t - 30, end: t + 30 });
@@ -1690,7 +1690,7 @@ function updateConflicts() {
     if (cb.checked) { card.classList.remove("conflict"); return; }
     const data = getOrderData(card);
     const t = parseMinutes(data["預約時間"]);
-    const date = data["預約日期"] || "";
+    const date = data._booking_date || data["預約日期"] || "";
     const inConflict = t !== null && windows.some(w => w.date === date && t > w.start && t < w.end);
     card.classList.toggle("conflict", inConflict);
   });

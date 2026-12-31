@@ -37,12 +37,50 @@ END $$
 """
 
 
+CALENDAR_FUNCTION = r"""
+CREATE OR REPLACE FUNCTION order_calendar_v1(raw text)
+RETURNS jsonb LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE
+    doc jsonb := raw::jsonb;
+    c text[] := regexp_match(doc->>'created_at', '^([0-9]{4})/([0-9]{1,2})/([0-9]{1,2})');
+    b text[] := regexp_match(doc->>'預約日期',
+        '(?:([0-9]{4})[[:space:]]*[/／年-][[:space:]]*)?([0-9]{1,2})[[:space:]]*[/／月-][[:space:]]*([0-9]{1,2})');
+    created date;
+    booked date;
+    y integer;
+BEGIN
+    BEGIN
+        created := make_date(c[1]::int, c[2]::int, c[3]::int);
+    EXCEPTION WHEN datetime_field_overflow THEN created := NULL;
+    END;
+    y := coalesce(b[1]::int, extract(year from created)::int);
+    IF b[1] IS NULL THEN
+        -- Choose the closest calendar year, including December/January rollovers.
+        IF b[2]::int - extract(month from created) < -6 THEN y := y + 1;
+        ELSIF b[2]::int - extract(month from created) > 6 THEN y := y - 1;
+        END IF;
+    END IF;
+    BEGIN
+        booked := make_date(y, b[2]::int, b[3]::int);
+    EXCEPTION WHEN datetime_field_overflow THEN booked := NULL;
+    END;
+    RETURN jsonb_build_object(
+        'booking_day', extract(year from booked)::int * 10000 + extract(month from booked)::int * 100 + extract(day from booked)::int,
+        'created_day', extract(year from created)::int * 10000 + extract(month from created)::int * 100 + extract(day from created)::int,
+        'review', booked IS NULL OR (b[1] IS NULL AND (booked < created OR booked - created > 90)));
+END $$
+"""
+
+
 def ensure_listing_schema(cur):
     # Adding a STORED column backfills existing rows atomically. Future inserts,
     # edits and restores are maintained by PostgreSQL, including external writes.
     cur.execute(METADATA_FUNCTION)
     cur.execute("""ALTER TABLE orders ADD COLUMN IF NOT EXISTS listing_meta jsonb
         GENERATED ALWAYS AS (order_listing_metadata_v1(data)) STORED""")
+    cur.execute(CALENDAR_FUNCTION)
+    cur.execute("""ALTER TABLE orders ADD COLUMN IF NOT EXISTS calendar_meta jsonb
+        GENERATED ALWAYS AS (order_calendar_v1(data)) STORED""")
     for column in ("booking_day", "created_day"):
-        cur.execute(f"""CREATE INDEX IF NOT EXISTS orders_{column}_idx
-            ON orders (((listing_meta->>'{column}')::integer))""")
+        cur.execute(f"""CREATE INDEX IF NOT EXISTS orders_calendar_{column}_idx
+            ON orders (((calendar_meta->>'{column}')::integer))""")

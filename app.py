@@ -68,6 +68,9 @@ def field_name_pattern(field):
 def normalize_date_value(value):
     if not value:
         return ""
+    full = re.search(r'(\d{4})\s*[／/年-]\s*(\d{1,2})\s*[／/月-]\s*(\d{1,2})', str(value))
+    if full:
+        return "/".join(str(int(n)) for n in full.groups())
     m = re.search(r'(\d{1,2})\s*[／/]\s*(\d{1,2})', str(value))
     if not m:
         return str(value).strip()
@@ -305,11 +308,11 @@ def parse_orders(raw_text):
     return orders, failed
 
 def order_sort_key(order):
-    date_str = normalize_date_value(order.get("預約日期", ""))
+    date_str = normalize_date_value(order.get("預約日期", "")).split("/")
     time_str = order.get("預約時間", "")
     try:
-        month, day = map(int, date_str.split("/"))
-        date = datetime(datetime.now().year, month, day)
+        month, day = map(int, date_str[-2:])
+        date = datetime(int(date_str[0]) if len(date_str) == 3 else datetime.now().year, month, day)
     except Exception:
         date = datetime.max
     is_pm = "下午" in time_str
@@ -335,7 +338,7 @@ def get_date_tabs():
         display = f"{d.month}/{d.day}"
         tabs.append({
             "label": label,
-            "date_key": display,
+            "date_key": f"{d.year}/{display}",
             "display": display,
         })
     return tabs
@@ -343,12 +346,13 @@ def get_date_tabs():
 def load_orders():
     with get_db() as conn:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-            cur.execute("SELECT id, data FROM orders ORDER BY id")
+            cur.execute("SELECT id, data, (calendar_meta->>'booking_day')::int AS day FROM orders ORDER BY id")
             rows = cur.fetchall()
     orders = []
     for row in rows:
         o = json.loads(row["data"])
         o["_id"] = str(row["id"])
+        o["_day"] = row["day"]
         orders.append(o)
     orders.sort(key=order_sort_key)
     return orders
@@ -493,7 +497,7 @@ def add_failed_order(fid):
     now_str = (datetime.utcnow() + timedelta(hours=8)).strftime("%Y/%m/%d %H:%M")
     with get_db() as conn:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-            cur.execute("SELECT text FROM failed_orders WHERE id=%s", (fid,))
+            cur.execute("SELECT text, created_at FROM failed_orders WHERE id=%s", (fid,))
             row = cur.fetchone()
             if not row:
                 return jsonify({"ok": False, "error": "not_found"})
@@ -501,15 +505,17 @@ def add_failed_order(fid):
             if not orders:
                 return jsonify({"ok": False, "error": "parse_failed", "failed": failed})
             for o in orders:
-                o.setdefault("created_at", now_str)
+                o.setdefault("created_at", row["created_at"] or now_str)
                 clean = {k: v for k, v in o.items() if not k.startswith("_") or k == "_field_order"}
                 order_no = clean.get("訂單號碼", "")
                 updated = False
                 if order_no:
-                    cur.execute("SELECT id, data FROM orders")
+                    cur.execute("""SELECT id, data FROM orders WHERE calendar_meta->>'booking_day'
+                        = order_calendar_v1(%s)->>'booking_day'""", (json.dumps(clean),))
                     for existing in cur.fetchall():
                         existing_data = json.loads(existing["data"])
                         if existing_data.get("訂單號碼") == order_no:
+                            clean.pop("created_at", None)
                             existing_data.update(clean)
                             cur.execute(
                                 "UPDATE orders SET data=%s WHERE id=%s",
@@ -638,6 +644,8 @@ def update_order(order_id):
             if not row:
                 return jsonify({"ok": False}), 404
             order = json.loads(row["data"])
+            if "預約日期" in data and data["預約日期"] != order.get("預約日期"):
+                data["預約日期"] = normalize_date_value(data["預約日期"])
             order.update({k: v for k, v in data.items() if not k.startswith("_")})
             if "_passenger_cancelled" in data:
                 if data["_passenger_cancelled"]:
@@ -651,7 +659,8 @@ def update_order(order_id):
 @app.route("/stats")
 def stats():
     from collections import defaultdict
-    today = datetime.now()
+    today = datetime.utcnow() + timedelta(hours=8)
+    filter_year = request.args.get("year", today.year, type=int)
     search_phone = request.args.get("phone", "").strip()
     filter_date = request.args.get("date", "").strip()
     try:
@@ -669,16 +678,11 @@ def stats():
     for order in orders:
         order["_driver"] = drivers.get(order["_id"], "")
 
-    def order_month(o):
-        try:
-            m, _ = map(int, normalize_date_value(o.get("預約日期", "")).split("/"))
-            return m
-        except Exception:
-            return None
-
-    working = [o for o in orders if o["_driver"] and order_month(o) == filter_month]
+    years = sorted({today.year, filter_year} | {o["_day"] // 10000 for o in orders if o["_day"]})
+    working = [o for o in orders if o["_driver"] and o["_day"]
+               and o["_day"] // 100 == filter_year * 100 + filter_month]
     if filter_date:
-        working = [o for o in working if normalize_date_value(o.get("預約日期", "")) == filter_date]
+        working = [o for o in working if f"{filter_month}/{o['_day'] % 100}" == normalize_date_value(filter_date)]
 
     phone_orders = []
     if search_phone:
@@ -706,6 +710,7 @@ def stats():
         search_phone=search_phone,
         filter_date=filter_date,
         filter_month=filter_month,
+        filter_year=filter_year, years=years,
         current_month=today.month,
         fields=FIELDS,
     )
